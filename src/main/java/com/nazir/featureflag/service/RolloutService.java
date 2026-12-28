@@ -24,8 +24,7 @@ public class RolloutService {
     public int bucket(String flagKey, String userId) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] hash = digest.digest(
-                    (flagKey + ":" + userId).getBytes(StandardCharsets.UTF_8));
+            byte[] hash = digest.digest((flagKey + ":" + userId).getBytes(StandardCharsets.UTF_8));
 
             long value = 0;
             for (int i = 0; i < 8; i++) {

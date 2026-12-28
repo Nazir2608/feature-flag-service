@@ -3,15 +3,15 @@ services:
     image: postgres:17
     container_name: feature-flag-postgres
     environment:
-      POSTGRES_DB: featureflags
+      POSTGRES_DB: feature_flag_db
       POSTGRES_USER: feature_user
-      POSTGRES_PASSWORD: feature_pass
+      POSTGRES_PASSWORD: feature_password
     ports:
-      - "5432:5432"
+      - "5433:5432"
     volumes:
       - feature_flag_postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U feature_user -d featureflags"]
+      test: ["CMD-SHELL", "pg_isready -U feature_user -d feature_flag_db"]
       interval: 5s
       timeout: 3s
       retries: 10

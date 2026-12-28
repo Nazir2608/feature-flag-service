@@ -15,15 +15,13 @@ public class AuditService {
     }
 
     @Transactional
-    public void record(String flagKey, String action, String oldValue,
-                       String newValue, String changedBy) {
+    public void record(String flagKey, String action, String oldValue, String newValue, String changedBy) {
         FeatureFlagAudit audit = new FeatureFlagAudit();
         audit.setFlagKey(flagKey);
         audit.setAction(action);
         audit.setOldValue(oldValue);
         audit.setNewValue(newValue);
-        audit.setChangedBy(changedBy == null || changedBy.isBlank()
-                ? "system" : changedBy);
+        audit.setChangedBy(changedBy == null || changedBy.isBlank() ? "system" : changedBy);
         auditRepository.save(audit);
     }
 }

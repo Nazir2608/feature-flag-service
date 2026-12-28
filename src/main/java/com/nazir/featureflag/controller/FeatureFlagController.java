@@ -41,18 +41,12 @@ public class FeatureFlagController {
     }
 
     @PutMapping("/admin/flags/{flagKey}")
-    public FeatureFlag update(
-            @PathVariable String flagKey,
-            @RequestParam(defaultValue = "PROD") String environment,
-            @Valid @RequestBody UpdateFlagRequest request) {
+    public FeatureFlag update(@PathVariable String flagKey, @RequestParam(defaultValue = "PROD") String environment, @Valid @RequestBody UpdateFlagRequest request) {
         return featureFlagService.update(flagKey, environment, request);
     }
 
     @PostMapping("/flags/evaluate")
-    public EvaluationResponse evaluate(
-            @RequestParam @NotBlank String flagKey,
-            @RequestParam @NotBlank String userId,
-            @RequestParam(defaultValue = "PROD") String environment) {
+    public EvaluationResponse evaluate(@RequestParam @NotBlank String flagKey, @RequestParam @NotBlank String userId, @RequestParam(defaultValue = "PROD") String environment) {
         return featureFlagService.evaluate(flagKey, userId, environment);
     }
 }

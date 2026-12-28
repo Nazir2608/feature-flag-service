@@ -6,9 +6,9 @@ spring:
     name: feature-flag-service
 
   datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5432/featureflags}
-    username: ${DB_USERNAME:feature_user}
-    password: ${DB_PASSWORD:feature_pass}
+    url: jdbc:postgresql://localhost:5433/feature_flag_db
+    username: feature_user
+    password: feature_password
     driver-class-name: org.postgresql.Driver
 
   jpa:

@@ -23,11 +23,7 @@ public class FeatureFlagService {
     private final RedisTemplate<String, String> redisTemplate;
     private final FeatureFlagEventPublisher eventPublisher;
 
-    public FeatureFlagService(FeatureFlagRepository flagRepository,
-                              RolloutService rolloutService,
-                              AuditService auditService,
-                              RedisTemplate<String, String> redisTemplate,
-                              FeatureFlagEventPublisher eventPublisher) {
+    public FeatureFlagService(FeatureFlagRepository flagRepository, RolloutService rolloutService, AuditService auditService, RedisTemplate<String, String> redisTemplate, FeatureFlagEventPublisher eventPublisher) {
         this.flagRepository = flagRepository;
         this.rolloutService = rolloutService;
         this.auditService = auditService;
@@ -39,8 +35,7 @@ public class FeatureFlagService {
     public FeatureFlag create(CreateFlagRequest request) {
         validatePercentage(request.rolloutPercentage());
 
-        if (flagRepository.existsByFlagKeyAndEnvironment(
-                request.flagKey(), request.environment())) {
+        if (flagRepository.existsByFlagKeyAndEnvironment(request.flagKey(), request.environment())) {
             throw new IllegalArgumentException("Flag already exists for this environment");
         }
 
@@ -54,8 +49,7 @@ public class FeatureFlagService {
         flag.setUpdatedBy(request.createdBy());
 
         FeatureFlag saved = flagRepository.save(flag);
-        auditService.record(saved.getFlagKey(), "CREATED", null,
-                snapshot(saved), request.createdBy());
+        auditService.record(saved.getFlagKey(), "CREATED", null, snapshot(saved), request.createdBy());
         publishAndCache(saved);
         return saved;
     }
@@ -67,8 +61,7 @@ public class FeatureFlagService {
 
     @Transactional(readOnly = true)
     public FeatureFlag getRequired(String flagKey, String environment) {
-        return flagRepository.findByFlagKeyAndEnvironment(
-                flagKey, environment.toUpperCase())
+        return flagRepository.findByFlagKeyAndEnvironment(flagKey, environment.toUpperCase())
                 .orElseThrow(() -> new FlagNotFoundException(flagKey, environment));
     }
 
@@ -86,8 +79,7 @@ public class FeatureFlagService {
         if (request.updatedBy() != null) flag.setUpdatedBy(request.updatedBy());
 
         FeatureFlag saved = flagRepository.save(flag);
-        auditService.record(flagKey, "UPDATED", oldValue,
-                snapshot(saved), request.updatedBy());
+        auditService.record(flagKey, "UPDATED", oldValue, snapshot(saved), request.updatedBy());
         publishAndCache(saved);
         return saved;
     }
@@ -96,22 +88,16 @@ public class FeatureFlagService {
     public EvaluationResponse evaluate(String flagKey, String userId, String environment) {
         FeatureFlag flag = getRequired(flagKey, environment);
 
-        boolean enabled = flag.isEnabled()
-                && rolloutService.isEligible(
-                        flag.getFlagKey(), userId, flag.getRolloutPercentage());
+        boolean enabled = flag.isEnabled() && rolloutService.isEligible(flag.getFlagKey(), userId, flag.getRolloutPercentage());
 
-        String reason = !flag.isEnabled() ? "FLAG_DISABLED"
-                : enabled ? "ROLLOUT_MATCH" : "ROLLOUT_NOT_MATCH";
+        String reason = !flag.isEnabled() ? "FLAG_DISABLED" : enabled ? "ROLLOUT_MATCH" : "ROLLOUT_NOT_MATCH";
 
-        return new EvaluationResponse(flagKey, enabled, reason,
-                flag.getEnvironment(), flag.getVersion() == null ? 0 : flag.getVersion());
+        return new EvaluationResponse(flagKey, enabled, reason, flag.getEnvironment(), flag.getVersion() == null ? 0 : flag.getVersion());
     }
 
     private void publishAndCache(FeatureFlag flag) {
         long version = flag.getVersion() == null ? 0 : flag.getVersion();
-        FeatureFlagUpdatedEvent event = new FeatureFlagUpdatedEvent(
-                flag.getFlagKey(), flag.getEnvironment(), flag.isEnabled(),
-                flag.getRolloutPercentage(), version, Instant.now());
+        FeatureFlagUpdatedEvent event = new FeatureFlagUpdatedEvent(flag.getFlagKey(), flag.getEnvironment(), flag.isEnabled(), flag.getRolloutPercentage(), version, Instant.now());
 
         String key = cacheKey(flag.getEnvironment(), flag.getFlagKey());
         String value = flag.isEnabled() + ":" + flag.getRolloutPercentage() + ":" + version;
