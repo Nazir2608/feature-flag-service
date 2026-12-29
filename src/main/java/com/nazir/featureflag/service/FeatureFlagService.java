@@ -5,14 +5,17 @@ import com.nazir.featureflag.dto.CreateFlagRequest;
 import com.nazir.featureflag.dto.EvaluationResponse;
 import com.nazir.featureflag.dto.UpdateFlagRequest;
 import com.nazir.featureflag.entity.FeatureFlag;
+import com.nazir.featureflag.entity.FeatureFlagRule;
 import com.nazir.featureflag.event.FeatureFlagUpdatedEvent;
 import com.nazir.featureflag.repository.FeatureFlagRepository;
+import com.nazir.featureflag.repository.FeatureFlagRuleRepository;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
 @Service
 public class FeatureFlagService {
@@ -22,13 +25,17 @@ public class FeatureFlagService {
     private final AuditService auditService;
     private final RedisTemplate<String, String> redisTemplate;
     private final FeatureFlagEventPublisher eventPublisher;
+    private final FeatureFlagRuleRepository ruleRepository;
+    private final TargetingService targetingService;
 
-    public FeatureFlagService(FeatureFlagRepository flagRepository, RolloutService rolloutService, AuditService auditService, RedisTemplate<String, String> redisTemplate, FeatureFlagEventPublisher eventPublisher) {
+    public FeatureFlagService(FeatureFlagRepository flagRepository, RolloutService rolloutService, AuditService auditService, RedisTemplate<String, String> redisTemplate, FeatureFlagEventPublisher eventPublisher, FeatureFlagRuleRepository ruleRepository, TargetingService targetingService) {
         this.flagRepository = flagRepository;
         this.rolloutService = rolloutService;
         this.auditService = auditService;
         this.redisTemplate = redisTemplate;
         this.eventPublisher = eventPublisher;
+        this.ruleRepository = ruleRepository;
+        this.targetingService = targetingService;
     }
 
     @Transactional
@@ -85,14 +92,36 @@ public class FeatureFlagService {
     }
 
     @Transactional(readOnly = true)
-    public EvaluationResponse evaluate(String flagKey, String userId, String environment) {
+    public EvaluationResponse evaluate(String flagKey, String userId, String environment, Map<String, String> attributes) {
+
+        // 1. Find feature flag
         FeatureFlag flag = getRequired(flagKey, environment);
 
-        boolean enabled = flag.isEnabled() && rolloutService.isEligible(flag.getFlagKey(), userId, flag.getRolloutPercentage());
+        long version = flag.getVersion() == null ? 0 : flag.getVersion();
 
-        String reason = !flag.isEnabled() ? "FLAG_DISABLED" : enabled ? "ROLLOUT_MATCH" : "ROLLOUT_NOT_MATCH";
+        // 2. Check global enablement
+        if (!flag.isEnabled()) {
+            return new EvaluationResponse(flagKey, false, "FLAG_DISABLED", flag.getEnvironment(), version);
+        }
 
-        return new EvaluationResponse(flagKey, enabled, reason, flag.getEnvironment(), flag.getVersion() == null ? 0 : flag.getVersion());
+        // 3. Fetch targeting rules
+        List<FeatureFlagRule> rules = ruleRepository.findAllByFeatureFlagId(flag.getId());
+
+        // 4. Evaluate targeting rules
+        boolean targetingMatched = targetingService.matches(rules, attributes);
+
+        if (!targetingMatched) {
+            return new EvaluationResponse(flagKey, false, "TARGETING_NOT_MATCH", flag.getEnvironment(), version);
+        }
+
+        // 5. Evaluate percentage rollout
+        boolean rolloutMatched = rolloutService.isEligible(flag.getFlagKey(), userId,flag.getRolloutPercentage());
+
+        if (!rolloutMatched) {
+            return new EvaluationResponse(flagKey, false, "ROLLOUT_NOT_MATCH", flag.getEnvironment(), version);
+        }
+        // 6. Feature enabled
+        return new EvaluationResponse(flagKey, true, rules.isEmpty() ? "ROLLOUT_MATCH" : "TARGETING_AND_ROLLOUT_MATCH", flag.getEnvironment(), version);
     }
 
     private void publishAndCache(FeatureFlag flag) {
