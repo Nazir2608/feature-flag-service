@@ -55,6 +55,9 @@ public class FeatureFlag {
     void onUpdate() {
         updatedAt = Instant.now();
     }
+    public void markConfigurationChanged() {
+        this.updatedAt = Instant.now();
+    }
 
     public Long getId() { return id; }
     public String getFlagKey() { return flagKey; }
