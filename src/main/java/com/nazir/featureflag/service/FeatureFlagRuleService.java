@@ -1,10 +1,11 @@
+
 package com.nazir.featureflag.service;
 
-import com.nazir.featureflag.config.KafkaConfig.FeatureFlagEventPublisher;
 import com.nazir.featureflag.dto.RuleRequest;
 import com.nazir.featureflag.entity.FeatureFlag;
 import com.nazir.featureflag.entity.FeatureFlagRule;
 import com.nazir.featureflag.event.FeatureFlagUpdatedEvent;
+import com.nazir.featureflag.outbox.OutboxService;
 import com.nazir.featureflag.repository.FeatureFlagRepository;
 import com.nazir.featureflag.repository.FeatureFlagRuleRepository;
 import org.slf4j.Logger;
@@ -21,31 +22,31 @@ import java.util.List;
 @Service
 public class FeatureFlagRuleService {
 
-    private static final Logger log =
-            LoggerFactory.getLogger(FeatureFlagRuleService.class);
+    private static final Logger log = LoggerFactory.getLogger(FeatureFlagRuleService.class);
 
     private final FeatureFlagService featureFlagService;
     private final FeatureFlagRepository flagRepository;
     private final FeatureFlagRuleRepository ruleRepository;
+    private final OutboxService outboxService;
     private final RedisTemplate<String, String> redisTemplate;
-    private final FeatureFlagEventPublisher eventPublisher;
 
     public FeatureFlagRuleService(
             FeatureFlagService featureFlagService,
             FeatureFlagRepository flagRepository,
             FeatureFlagRuleRepository ruleRepository,
-            RedisTemplate<String, String> redisTemplate,
-            FeatureFlagEventPublisher eventPublisher) {
+            OutboxService outboxService,
+            RedisTemplate<String, String> redisTemplate) {
 
         this.featureFlagService = featureFlagService;
         this.flagRepository = flagRepository;
         this.ruleRepository = ruleRepository;
+        this.outboxService = outboxService;
         this.redisTemplate = redisTemplate;
-        this.eventPublisher = eventPublisher;
     }
 
     @Transactional
     public FeatureFlagRule create(String flagKey, String environment, RuleRequest request) {
+
         FeatureFlag flag = featureFlagService.getRequired(flagKey, environment);
 
         FeatureFlagRule rule = new FeatureFlagRule();
@@ -56,26 +57,32 @@ public class FeatureFlagRuleService {
 
         FeatureFlagRule savedRule = ruleRepository.saveAndFlush(rule);
 
-        // Mark the feature configuration as changed.
+        // Mark configuration as changed.
         flag.markConfigurationChanged();
 
-        // Flush triggers Hibernate's @Version increment.
+        // Trigger Hibernate @Version increment.
         FeatureFlag updatedFlag = flagRepository.saveAndFlush(flag);
 
-        // Cache invalidation and Kafka publication happen after commit.
-        registerAfterCommit(updatedFlag);
+        // Persist event in the SAME database transaction.
+        saveOutboxEvent(updatedFlag);
+
+        // Redis invalidation happens only after successful commit.
+        registerRedisInvalidation(updatedFlag);
 
         return savedRule;
     }
 
     @Transactional(readOnly = true)
     public List<FeatureFlagRule> findAll(String flagKey, String environment) {
+
         FeatureFlag flag = featureFlagService.getRequired(flagKey, environment);
+
         return ruleRepository.findAllByFeatureFlagId(flag.getId());
     }
 
     @Transactional
     public void delete(String flagKey, String environment, Long ruleId) {
+
         FeatureFlag flag = featureFlagService.getRequired(flagKey, environment);
 
         FeatureFlagRule rule = ruleRepository.findById(ruleId)
@@ -87,54 +94,58 @@ public class FeatureFlagRuleService {
         ruleRepository.delete(rule);
         ruleRepository.flush();
 
-        // A rule deletion is also a configuration change.
+        // Rule deletion also changes the configuration.
         flag.markConfigurationChanged();
 
         FeatureFlag updatedFlag = flagRepository.saveAndFlush(flag);
 
-        registerAfterCommit(updatedFlag);
+        // Persist event in the SAME database transaction.
+        saveOutboxEvent(updatedFlag);
+
+        registerRedisInvalidation(updatedFlag);
     }
 
-    private void registerAfterCommit(FeatureFlag flag) {
+    private void saveOutboxEvent(FeatureFlag flag) {
 
         long version = flag.getVersion() == null ? 0 : flag.getVersion();
 
-        String flagKey = flag.getFlagKey();
-        String environment = flag.getEnvironment();
-
-        String cacheKey = "feature:" + environment + ":" + flagKey;
-
         FeatureFlagUpdatedEvent event =
                 new FeatureFlagUpdatedEvent(
-                        flagKey,
-                        environment,
+                        flag.getFlagKey(),
+                        flag.getEnvironment(),
                         flag.isEnabled(),
                         flag.getRolloutPercentage(),
                         version,
                         Instant.now()
                 );
 
+        outboxService.saveFeatureFlagEvent(event);
+
+        log.info("Outbox event saved for flag {} version {}", flag.getFlagKey(), version);
+    }
+
+    private void registerRedisInvalidation(FeatureFlag flag) {
+
+        String flagKey = flag.getFlagKey();
+        String environment = flag.getEnvironment();
+
+        String cacheKey = "feature:" + environment + ":" + flagKey;
+
         if (!TransactionSynchronizationManager.isSynchronizationActive()) {
             throw new IllegalStateException("No active transaction synchronization");
         }
 
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+
                     @Override
                     public void afterCommit() {
-                        // 1. Invalidate stale Redis configuration.
                         try {
                             redisTemplate.delete(cacheKey);
+
                             log.info("Redis cache invalidated for flag {} in {}", flagKey, environment);
+
                         } catch (Exception exception) {
                             log.error("Redis invalidation failed for flag {}", flagKey, exception);
-                        }
-
-                        // 2. Publish Kafka event after database commit.
-                        try {
-                            eventPublisher.publish(event);
-                            log.info("Feature flag update event published: {} version {}", flagKey, version);
-                        } catch (Exception exception) {
-                            log.error("Kafka event publication failed for flag {}", flagKey, exception);
                         }
                     }
                 }
